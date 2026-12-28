@@ -55,6 +55,7 @@ test('empty input warns instead of claiming all clear', () => {
     morningDate,
     items: [],
     sources: {},
+    unparseable: [],
     warnings: ['No input received; verify the feed.']
   });
 });
@@ -267,4 +268,23 @@ test('handler returns 400 for malformed JSON', async () => {
   } finally {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test('unmatched typo prose entry is surfaced as unparseable with a warning, never dropped', () => {
+  const result = generateHandover({
+    hotel: { id: 'h', name: 'H', timezone: '+08:00' },
+    events: [],
+    proseText: '## Night of Fri 29 May → morning Sat 30 May\n\n- Guest in 502 said the showr is leeking badly\n',
+    morningDate: '2026-05-30'
+  });
+  assert.equal(result.unparseable.length, 1);
+  assert.match(result.unparseable[0].text, /showr is leeking/);
+  assert.ok(result.warnings.some(warning => /Unparseable night-log entry/.test(warning)));
+  assert.ok(result.items.some(item => item.refs.includes(result.unparseable[0].id)));
+});
+
+test('browser view unwraps an events.json object with hotel and events keys', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.match(html, /Array\.isArray\(parsed\.events\)/);
+  assert.match(html, /hotel = parsed\.hotel/);
 });

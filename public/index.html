@@ -144,14 +144,26 @@
     form.addEventListener('submit', async event => {
       event.preventDefault();
       let events = [];
+      let hotel = { id: 'browser', name: 'Hotel', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '+00:00' };
       try {
-        if (eventsFile.dataset.content) events = JSON.parse(eventsFile.dataset.content);
+        if (eventsFile.dataset.content) {
+          const parsed = JSON.parse(eventsFile.dataset.content);
+          if (Array.isArray(parsed)) {
+            events = parsed;
+          } else if (parsed && Array.isArray(parsed.events)) {
+            events = parsed.events;
+            if (parsed.hotel && typeof parsed.hotel === 'object') hotel = parsed.hotel;
+          } else {
+            throw new Error('expected an array of events or an object with an events array');
+          }
+          status.textContent = `Loaded ${events.length} events from file.`;
+        }
       } catch (error) {
         status.textContent = `Events JSON error: ${error.message}`;
         return;
       }
       await generate({
-        hotel: { id: 'browser', name: 'Hotel', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '+00:00' },
+        hotel,
         events,
         proseText: proseInput.value,
         morningDate: dateInput.value

@@ -430,7 +430,7 @@ function generateHandover(input) {
   }
 
   if (input.events.length === 0 && input.proseText.trim() === '') {
-    return { morningDate: input.morningDate, items: [], sources: {}, warnings: ['No input received; verify the feed.'] };
+    return { morningDate: input.morningDate, items: [], sources: {}, unparseable: [], warnings: ['No input received; verify the feed.'] };
   }
 
   const timezone = input.hotel.timezone;
@@ -559,12 +559,21 @@ function generateHandover(input) {
     });
   }
 
+  const unparseable = allEntries
+    .filter(entry => entry.type === 'prose' && topicForEntry(entry) === 'general' && !entry.informational)
+    .map(entry => ({ id: entry.id, text: entry.sourceText, reason: 'matched no known topic or event; surfaced for human review instead of dropped' }));
+  for (const entry of unparseable) {
+    warnings.add(`Unparseable night-log entry ${entry.id} surfaced for human review: it matched no known topic or event.`);
+    sources[entry.id] = { text: entry.text };
+  }
+
   const rank = { act: 0, pending: 1, fyi: 2 };
   items.sort((a, b) => rank[a.priority] - rank[b.priority] || b._timestamp - a._timestamp);
   return {
     morningDate: input.morningDate,
     items: items.map(({ _timestamp, _source, ...item }) => item),
     sources,
+    unparseable,
     warnings: [...warnings]
   };
 }
