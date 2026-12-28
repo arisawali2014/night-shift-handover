@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night-Shift Handover</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17212b; background: #f3f6f8; }
+    body { max-width: 960px; margin: 0 auto; padding: 2rem 1rem; }
+    h1 { margin-top: 0; }
+    form, .panel, .item { background: white; border: 1px solid #d5dde4; border-radius: 8px; padding: 1rem; }
+    form { display: grid; gap: 1rem; }
+    label { display: grid; gap: .35rem; font-weight: 600; }
+    input, textarea, button { font: inherit; }
+    textarea { min-height: 9rem; }
+    button { cursor: pointer; border: 1px solid #52687b; background: #fff; border-radius: 5px; padding: .45rem .7rem; }
+    button.primary { color: white; background: #155eef; border-color: #155eef; }
+    .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; }
+    .row label { flex: 1; min-width: 220px; }
+    #status { margin: 1rem 0; }
+    #results { display: grid; gap: 1rem; }
+    .group { display: grid; gap: .6rem; }
+    .item { display: grid; gap: .55rem; }
+    .badge { display: inline-block; width: fit-content; border-radius: 999px; padding: .15rem .55rem; background: #e7edf3; font-size: .82rem; }
+    .act .badge { color: #8c1d18; background: #fde8e7; }
+    .pending .badge { color: #7a4e00; background: #fff2cc; }
+    .fyi .badge { color: #14532d; background: #dcfce7; }
+    #source-panel { white-space: pre-wrap; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Night-Shift Handover</h1>
+  <form id="handover-form">
+    <div class="row">
+      <label>Morning date <input id="morning-date" type="date" required></label>
+      <label>Events JSON <input id="events-file" type="file" accept=".json,application/json"></label>
+      <label>Night log Markdown <input id="prose-file" type="file" accept=".md,.txt,text/markdown,text/plain"></label>
+    </div>
+    <label>Night log prose <textarea id="prose-text" placeholder="Paste the night log here"></textarea></label>
+    <button class="primary" type="submit">Generate handover</button>
+  </form>
+  <div id="status" role="status" aria-live="polite"></div>
+  <div id="results"></div>
+  <section id="source-panel" class="panel" hidden aria-live="polite"></section>
+  <script>
+    'use strict';
+    const form = document.getElementById('handover-form');
+    const dateInput = document.getElementById('morning-date');
+    const proseInput = document.getElementById('prose-text');
+    const eventsFile = document.getElementById('events-file');
+    const proseFile = document.getElementById('prose-file');
+    const status = document.getElementById('status');
+    const results = document.getElementById('results');
+    const sourcePanel = document.getElementById('source-panel');
+    let lastInput = null;
+
+    dateInput.value = new Date().toISOString().slice(0, 10);
+    eventsFile.addEventListener('change', async () => {
+      const file = eventsFile.files[0];
+      if (file) eventsFile.dataset.content = await file.text();
+    });
+    proseFile.addEventListener('change', async () => {
+      const file = proseFile.files[0];
+      if (file) proseInput.value = await file.text();
+    });
+
+    function showSource(id, sources) {
+      sourcePanel.replaceChildren();
+      const heading = document.createElement('h2');
+      heading.textContent = `Source: ${id}`;
+      const content = document.createElement('p');
+      content.textContent = sources[id]?.text || 'Source text unavailable.';
+      sourcePanel.append(heading, content);
+      sourcePanel.hidden = false;
+    }
+
+    function render(data) {
+      results.replaceChildren();
+      sourcePanel.hidden = true;
+      const warnings = document.createElement('p');
+      if (data.warnings.length) warnings.textContent = `Warnings: ${data.warnings.join(' ')}`;
+      results.append(warnings);
+      for (const priority of ['act', 'pending', 'fyi']) {
+        const groupItems = data.items.filter(item => item.priority === priority);
+        if (!groupItems.length) continue;
+        const section = document.createElement('section');
+        section.className = 'group';
+        const heading = document.createElement('h2');
+        heading.textContent = priority === 'act' ? 'Act' : priority === 'pending' ? 'Pending' : 'FYI';
+        section.append(heading);
+        for (const item of groupItems) {
+          const article = document.createElement('article');
+          article.className = `item ${item.priority}`;
+          const text = document.createElement('p');
+          text.textContent = item.text;
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = item.state.replaceAll('_', ' ');
+          const refs = document.createElement('div');
+          for (const id of item.refs) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = id;
+            button.addEventListener('click', () => showSource(id, data.sources));
+            refs.append(button);
+          }
+          article.append(badge, text, refs);
+          section.append(article);
+        }
+        results.append(section);
+      }
+    }
+
+    async function generate(input) {
+      lastInput = input;
+      status.replaceChildren();
+      results.replaceChildren();
+      const message = document.createElement('span');
+      message.textContent = 'Generating…';
+      status.append(message);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Retry';
+      retry.hidden = true;
+      retry.addEventListener('click', () => generate(lastInput));
+      status.append(retry);
+      try {
+        const response = await fetch('/handover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+        status.replaceChildren();
+        render(data);
+      } catch (error) {
+        message.textContent = `Error: ${error.message}`;
+        retry.hidden = false;
+      }
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      let events = [];
+      try {
+        if (eventsFile.dataset.content) events = JSON.parse(eventsFile.dataset.content);
+      } catch (error) {
+        status.textContent = `Events JSON error: ${error.message}`;
+        return;
+      }
+      await generate({
+        hotel: { id: 'browser', name: 'Hotel', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '+00:00' },
+        events,
+        proseText: proseInput.value,
+        morningDate: dateInput.value
+      });
+    });
+  </script>
+</body>
+</html>
